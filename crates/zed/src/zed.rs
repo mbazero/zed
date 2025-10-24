@@ -418,6 +418,75 @@ pub fn initialize_workspace(
             }
         });
 
+        // Register ShowCallHierarchy action
+        workspace.register_action(|workspace, _: &editor::actions::ShowCallHierarchy, window, cx| {
+            // Get the active editor
+            let Some(active_item) = workspace.active_item(cx) else {
+                return;
+            };
+
+            let Some(active_editor) = active_item
+                .downcast::<editor::Editor>()
+                .or_else(|| active_item.act_as::<editor::Editor>(cx))
+            else {
+                return;
+            };
+
+            let project = workspace.project().clone();
+
+            // Get the cursor position from the editor
+            let (buffer, position) = active_editor.update(cx, |editor, cx| {
+                let selection = editor.selections.newest::<usize>(&editor.display_snapshot(cx));
+                let multi_buffer = editor.buffer().read(cx);
+                let head = selection.head();
+                let Some((buffer, position)) = multi_buffer.text_anchor_for_position(head, cx) else {
+                    return (None, None);
+                };
+                let buffer_snapshot = buffer.read(cx).snapshot();
+                let offset = language::ToOffset::to_offset(&position, &buffer_snapshot);
+                let position_utf16 = buffer_snapshot.offset_to_point_utf16(offset);
+                (Some(buffer), Some(position_utf16))
+            });
+
+            let (Some(buffer), Some(position)) = (buffer, position) else {
+                log::info!("No valid symbol position for call hierarchy");
+                return;
+            };
+
+            cx.spawn_in(window, async move |workspace, cx| {
+                let result = project
+                    .update(cx, |project, cx| {
+                        project.prepare_call_hierarchy(&buffer, position, cx)
+                    })?
+                    .await;
+
+                match result {
+                    Ok(Some((server_id, items))) => {
+                        if let Some(first_item) = items.into_iter().next() {
+                            workspace.update_in(cx, |workspace, window, cx| {
+                                call_hierarchy_panel::open_panel_with_item(
+                                    workspace,
+                                    first_item,
+                                    server_id,
+                                    window,
+                                    cx,
+                                );
+                            })?;
+                        }
+                    }
+                    Ok(None) => {
+                        log::info!("No call hierarchy available for this symbol");
+                    }
+                    Err(e) => {
+                        log::error!("Failed to prepare call hierarchy: {}", e);
+                    }
+                }
+
+                anyhow::Ok(())
+            })
+            .detach_and_log_err(cx);
+        });
+
         let cursor_position =
             cx.new(|_| go_to_line::cursor_position::CursorPosition::new(workspace));
         let line_ending_indicator =
@@ -576,6 +645,7 @@ fn initialize_panels(
     cx.spawn_in(window, async move |workspace_handle, cx| {
         let project_panel = ProjectPanel::load(workspace_handle.clone(), cx.clone());
         let outline_panel = OutlinePanel::load(workspace_handle.clone(), cx.clone());
+        let call_hierarchy_panel = call_hierarchy_panel::CallHierarchyPanel::load(workspace_handle.clone(), cx.clone());
         let terminal_panel = TerminalPanel::load(workspace_handle.clone(), cx.clone());
         let git_panel = GitPanel::load(workspace_handle.clone(), cx.clone());
         let channels_panel =
@@ -589,6 +659,7 @@ fn initialize_panels(
         let (
             project_panel,
             outline_panel,
+            call_hierarchy_panel,
             terminal_panel,
             git_panel,
             channels_panel,
@@ -597,6 +668,7 @@ fn initialize_panels(
         ) = futures::try_join!(
             project_panel,
             outline_panel,
+            call_hierarchy_panel,
             git_panel,
             terminal_panel,
             channels_panel,
@@ -607,6 +679,7 @@ fn initialize_panels(
         workspace_handle.update_in(cx, |workspace, window, cx| {
             workspace.add_panel(project_panel, window, cx);
             workspace.add_panel(outline_panel, window, cx);
+            workspace.add_panel(call_hierarchy_panel, window, cx);
             workspace.add_panel(terminal_panel, window, cx);
             workspace.add_panel(git_panel, window, cx);
             workspace.add_panel(channels_panel, window, cx);
@@ -4849,6 +4922,83 @@ mod tests {
             git_ui::init(cx);
             project_panel::init(cx);
             outline_panel::init(cx);
+            call_hierarchy_panel::init(cx);
+
+            // Wire up ShowCallHierarchy action to avoid circular dependencies
+            cx.observe_new(|workspace: &mut Workspace, _, _| {
+                workspace.register_action(|workspace, _: &editor::actions::ShowCallHierarchy, window, cx| {
+                    // Get the active editor
+                    let Some(active_item) = workspace.active_item(cx) else {
+                        return;
+                    };
+
+                    let Some(active_editor) = active_item
+                        .downcast::<editor::Editor>()
+                        .or_else(|| {
+                            active_item
+                                .act_as::<editor::Editor>(cx)
+                                .and_then(|editor_actor| editor_actor.to_any().downcast().ok())
+                        })
+                    else {
+                        return;
+                    };
+
+                    let project = workspace.project().clone();
+
+                    // Get the cursor position from the editor
+                    let (buffer, position) = active_editor.update(cx, |editor, cx| {
+                        let selection = editor.selections.newest::<usize>(&editor.display_snapshot(cx));
+                        let multi_buffer = editor.buffer().read(cx);
+                        let head = selection.head();
+                        let Some((buffer, position)) = multi_buffer.text_anchor_for_position(head, cx) else {
+                            return (None, None);
+                        };
+                        let buffer_snapshot = buffer.read(cx).snapshot();
+                        let offset = language::ToOffset::to_offset(&position, &buffer_snapshot);
+                        let position_utf16 = buffer_snapshot.offset_to_point_utf16(offset);
+                        (Some(buffer), Some(position_utf16))
+                    });
+
+                    let (Some(buffer), Some(position)) = (buffer, position) else {
+                        log::info!("No valid symbol position for call hierarchy");
+                        return;
+                    };
+
+                    cx.spawn_in(window, async move |workspace, cx| {
+                        let result = project
+                            .update(cx, |project, cx| {
+                                project.prepare_call_hierarchy(&buffer, position, cx)
+                            })?
+                            .await;
+
+                        match result {
+                            Ok(Some(items)) => {
+                                if let Some(first_item) = items.into_iter().next() {
+                                    workspace.update_in(cx, |workspace, window, cx| {
+                                        call_hierarchy_panel::open_panel_with_item(
+                                            workspace,
+                                            first_item,
+                                            window,
+                                            cx,
+                                        );
+                                    })?;
+                                }
+                            }
+                            Ok(None) => {
+                                log::info!("No call hierarchy available for this symbol");
+                            }
+                            Err(e) => {
+                                log::error!("Failed to prepare call hierarchy: {}", e);
+                            }
+                        }
+
+                        anyhow::Ok(())
+                    })
+                    .detach_and_log_err(cx);
+                });
+            })
+            .detach();
+
             terminal_view::init(cx);
             copilot::copilot_chat::init(
                 app_state.fs.clone(),

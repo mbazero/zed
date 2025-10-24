@@ -3800,6 +3800,39 @@ impl Project {
         })
     }
 
+    pub fn prepare_call_hierarchy(
+        &self,
+        buffer: &Entity<Buffer>,
+        position: language::PointUtf16,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Option<(language::LanguageServerId, Vec<lsp::CallHierarchyItem>)>>> {
+        self.lsp_store.update(cx, |lsp_store, cx| {
+            lsp_store.prepare_call_hierarchy(buffer, position, cx)
+        })
+    }
+
+    pub fn incoming_calls(
+        &self,
+        item: lsp::CallHierarchyItem,
+        server_id: language::LanguageServerId,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Option<Vec<lsp::CallHierarchyIncomingCall>>>> {
+        self.lsp_store.update(cx, |lsp_store, cx| {
+            lsp_store.incoming_calls(item, server_id, cx)
+        })
+    }
+
+    pub fn outgoing_calls(
+        &self,
+        item: lsp::CallHierarchyItem,
+        server_id: language::LanguageServerId,
+        cx: &mut App,
+    ) -> Task<anyhow::Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>>> {
+        self.lsp_store.update(cx, |lsp_store, cx| {
+            lsp_store.outgoing_calls(item, server_id, cx)
+        })
+    }
+
     pub fn hover<T: ToPointUtf16>(
         &self,
         buffer: &Entity<Buffer>,

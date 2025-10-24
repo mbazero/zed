@@ -121,6 +121,7 @@ members = [
     "crates/open_router",
     "crates/outline",
     "crates/outline_panel",
+    "crates/call_hierarchy_panel",
     "crates/panel",
     "crates/paths",
     "crates/picker",
@@ -258,6 +259,7 @@ bedrock = { path = "crates/bedrock" }
 breadcrumbs = { path = "crates/breadcrumbs" }
 buffer_diff = { path = "crates/buffer_diff" }
 call = { path = "crates/call" }
+call_hierarchy_panel = { path = "crates/call_hierarchy_panel" }
 channel = { path = "crates/channel" }
 cli = { path = "crates/cli" }
 client = { path = "crates/client" }

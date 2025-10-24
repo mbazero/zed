@@ -529,6 +529,7 @@
       "shift-f12": "editor::GoToTypeDefinition",
       "ctrl-alt-f12": "editor::GoToTypeDefinitionSplit",
       "shift-alt-f12": "editor::FindAllReferences",
+      "shift-alt-h": "editor::ShowCallHierarchy",
       "ctrl-m": "editor::MoveToEnclosingBracket", // from jetbrains
       "ctrl-shift-\\": "editor::MoveToEnclosingBracket",
       "ctrl-shift-[": "editor::Fold",

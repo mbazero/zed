@@ -5573,6 +5573,156 @@ impl LspStore {
         }
     }
 
+    pub fn prepare_call_hierarchy(
+        &mut self,
+        buffer: &Entity<Buffer>,
+        position: PointUtf16,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<(LanguageServerId, Vec<lsp::CallHierarchyItem>)>>> {
+        // For remote projects, we would handle upstream_client here
+        // For now, implementing local-only
+        if self.upstream_client().is_some() {
+            // TODO: Implement remote call hierarchy support
+            return Task::ready(Ok(None));
+        }
+
+        let (path, has_language) = {
+            let buffer_handle = buffer.read(cx);
+            let Some(file) = buffer_handle.file() else {
+                return Task::ready(Ok(None));
+            };
+            let Some(path) = file.as_local().map(|f| f.abs_path(cx)) else {
+                return Task::ready(Ok(None));
+            };
+            let has_language = buffer_handle.language().is_some();
+            (path, has_language)
+        };
+
+        if !has_language {
+            return Task::ready(Ok(None));
+        }
+
+        // Get the first language server for this buffer that supports call hierarchy
+        let server_and_id = self.as_local().and_then(|local| {
+            buffer.update(cx, |buffer, cx| {
+                let server_ids = local.language_server_ids_for_buffer(buffer, cx);
+                for server_id in server_ids {
+                    if let Some(LanguageServerState::Running { server, .. }) = local.language_servers.get(&server_id) {
+                        if server.capabilities().call_hierarchy_provider.is_some() {
+                            return Some((server_id, server.clone()));
+                        }
+                    }
+                }
+                None
+            })
+        });
+
+        let Some((server_id, server)) = server_and_id else {
+            return Task::ready(Ok(None));
+        };
+
+        let params = lsp::CallHierarchyPrepareParams {
+            text_document_position_params: lsp::TextDocumentPositionParams {
+                text_document: lsp::TextDocumentIdentifier {
+                    uri: lsp::Uri::from_file_path(&path).unwrap(),
+                },
+                position: point_to_lsp(position),
+            },
+            work_done_progress_params: Default::default(),
+        };
+
+        let request = server.request::<lsp::request::CallHierarchyPrepare>(params);
+
+        cx.background_spawn(async move {
+            let response = request.await.into_response()?;
+            Ok(response.map(|items| (server_id, items)))
+        })
+    }
+
+    pub fn incoming_calls(
+        &mut self,
+        item: lsp::CallHierarchyItem,
+        server_id: LanguageServerId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<Vec<lsp::CallHierarchyIncomingCall>>>> {
+        // For remote projects, we would handle upstream_client here
+        if self.upstream_client().is_some() {
+            // TODO: Implement remote call hierarchy support
+            return Task::ready(Ok(None));
+        }
+
+        // Get the specific language server that provided this item
+        let server = self.as_local().and_then(|local| {
+            local
+                .language_servers
+                .get(&server_id)
+                .and_then(|state| match state {
+                    LanguageServerState::Running { server, .. } => Some(server.clone()),
+                    _ => None,
+                })
+        });
+
+        let Some(server) = server else {
+            log::warn!("Language server {:?} not found for incoming calls", server_id);
+            return Task::ready(Ok(None));
+        };
+
+        let params = lsp::CallHierarchyIncomingCallsParams {
+            item,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+
+        let request = server.request::<lsp::request::CallHierarchyIncomingCalls>(params);
+
+        cx.background_spawn(async move {
+            let response = request.await.into_response()?;
+            Ok(response)
+        })
+    }
+
+    pub fn outgoing_calls(
+        &mut self,
+        item: lsp::CallHierarchyItem,
+        server_id: LanguageServerId,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<Vec<lsp::CallHierarchyOutgoingCall>>>> {
+        // For remote projects, we would handle upstream_client here
+        if self.upstream_client().is_some() {
+            // TODO: Implement remote call hierarchy support
+            return Task::ready(Ok(None));
+        }
+
+        // Get the specific language server that provided this item
+        let server = self.as_local().and_then(|local| {
+            local
+                .language_servers
+                .get(&server_id)
+                .and_then(|state| match state {
+                    LanguageServerState::Running { server, .. } => Some(server.clone()),
+                    _ => None,
+                })
+        });
+
+        let Some(server) = server else {
+            log::warn!("Language server {:?} not found for outgoing calls", server_id);
+            return Task::ready(Ok(None));
+        };
+
+        let params = lsp::CallHierarchyOutgoingCallsParams {
+            item,
+            work_done_progress_params: Default::default(),
+            partial_result_params: Default::default(),
+        };
+
+        let request = server.request::<lsp::request::CallHierarchyOutgoingCalls>(params);
+
+        cx.background_spawn(async move {
+            let response = request.await.into_response()?;
+            Ok(response)
+        })
+    }
+
     pub fn code_actions(
         &mut self,
         buffer: &Entity<Buffer>,
